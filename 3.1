@@ -1,0 +1,216 @@
+import requests
+import json
+import time
+import os
+
+
+def getPage(page=0):
+    """
+    Создаем метод для получения страницы со списком вакансий.
+    Аргументы:
+        page - Индекс страницы, начинается с 0. Значение по умолчанию 0,
+    т.е. первая страница
+    """
+
+    # Справочник для параметров GET-запроса
+    params = {
+        'text': 'Системный аналитик OR "System Analyst" OR "Business Analyst"',  # Текст фильтра
+        'area': 1,  # Поиск осуществляется по вакансиям в г. Москве
+        'page': page,  # Индекс страницы поиска на hh.ru
+        'per_page': 100,  # Кол-во вакансий на 1 странице
+        'experience': 'between1And3',  # Опыт работы: от 1 года до 3 лет
+        'employment': 'full',  # Полная занятость
+        'schedule': 'remote'  # Возможность удаленной работы
+    }
+
+    req = requests.get('https://api.hh.ru/vacancies', params)
+    data = req.content.decode()
+    req.close()
+    return data
+
+
+# Ключевые слова из резюме для фильтрации вакансий по описанию
+RESUME_KEYWORDS = [
+    # Основные навыки системного аналитика
+    'системный аналитик', 'System Analyst', 'бизнес-аналитик', 'Business Analyst',
+
+    # Методологии и стандарты
+    'Agile', 'Scrum', 'Kanban', 'Waterfall',
+    'BABOK', 'UML', 'BPMN', 'ERD',
+
+    # Управление требованиями
+    'требования', 'requirements', 'Jira', 'Confluence',
+    'сбор требований', 'анализ требований',
+
+    # Анализ и проектирование
+    'архитектура ИС', 'проектирование', 'моделирование',
+    'бизнес-процессы', 'техническое задание', 'ТЗ',
+
+    # Базы данных
+    'SQL', 'PostgreSQL', 'MySQL', 'базы данных',
+
+    # Инструменты
+    'Figma', 'Draw.io', 'Visio', 'MS Office',
+
+    # Документирование
+    'документация', 'спецификация', 'тест-кейсы',
+
+    # Дополнительные навыки
+    'Python', 'анализ данных', 'Power BI', 'Tableau',
+    'переговоры', 'коммуникация'
+]
+
+
+def contains_resume_keywords(description, snippet=None):
+    """Проверяет, содержит ли описание вакансии ключевые слова из резюме"""
+    if not description:
+        description = ""
+
+    if snippet:
+        description = f"{snippet} {description}"
+
+    import re
+    clean_description = re.sub('<[^<]+?>', ' ', description)
+    clean_description = clean_description.lower()
+
+    found_keywords = []
+    for keyword in RESUME_KEYWORDS:
+        if keyword.lower() in clean_description:
+            found_keywords.append(keyword)
+
+    # Логика соответствия: находим как минимум 3 ключевых слова
+    if len(found_keywords) >= 3:
+        print(f"Найдены ключевые слова ({len(found_keywords)}): {found_keywords[:5]}...")
+        return True
+    return False
+
+
+# Создаем папки для сохранения данных
+if not os.path.isdir("pagination_desc_sysanalyst"):
+    os.mkdir("pagination_desc_sysanalyst")
+
+if not os.path.isdir("vacancies_desc_sysanalyst"):
+    os.mkdir("vacancies_desc_sysanalyst")
+
+# Собираем страницы с вакансиями
+for page in range(0, 4):  # Первые 4 страницы
+
+    try:
+        # Преобразуем текст ответа запроса в справочник
+        jsObj = json.loads(getPage(page))
+
+        # Сохраняем файлы в папку pagination
+        nextFileName = './pagination_desc_sysanalyst/page_{}.json'.format(page)
+
+        # Создаем новый документ, записываем в него ответ запроса, после закрываем
+        with open(nextFileName, 'w', encoding='utf-8') as f:
+            f.write(json.dumps(jsObj, ensure_ascii=False))
+
+        print(f'Сохранена страница {page}. Найдено вакансий: {len(jsObj["items"])}')
+
+        # Проверка на последнюю страницу
+        if (jsObj['pages'] - page) <= 1:
+            print(f'Достигнута последняя страница. Всего страниц: {jsObj["pages"]}')
+            break
+
+        # Задержка, чтобы не нагружать сервисы hh.ru
+        time.sleep(0.25)
+
+    except Exception as e:
+        print(f"Ошибка при обработке страницы {page}: {e}")
+        break
+
+print('Страницы поиска собраны. Далее получаем список вакансий...')
+
+# Счетчики для статистики
+total_vacancies = 0
+matched_vacancies = 0
+vacancies_by_company = {}
+
+# Собираем детальную информацию по вакансиям
+for fl in sorted(os.listdir('./pagination_desc_sysanalyst')):
+    try:
+        # Открываем файл, читаем его содержимое
+        with open('./pagination_desc_sysanalyst/{}'.format(fl), encoding='utf-8') as f:
+            jsonText = f.read()
+
+        # Преобразуем полученный текст в объект справочника
+        jsonObj = json.loads(jsonText)
+
+        # Получаем и проходимся по непосредственно списку вакансий
+        for v in jsonObj['items']:
+            total_vacancies += 1
+            company_name = v.get('employer', {}).get('name', 'Неизвестная компания')
+
+            # Собираем статистику по компаниям
+            if company_name in vacancies_by_company:
+                vacancies_by_company[company_name] += 1
+            else:
+                vacancies_by_company[company_name] = 1
+
+            print(f'Обработка вакансии {total_vacancies}: {v["name"]} в {company_name}')
+
+            # Обращаемся к API и получаем детальную информацию по конкретной вакансии
+            req = requests.get(v['url'])
+            data = req.content.decode()
+            req.close()
+
+            # Преобразуем данные вакансии в JSON
+            vacancy_data = json.loads(data)
+
+            # Проверяем, содержит ли описание вакансии ключевые слова из резюме
+            description = vacancy_data.get('description', '')
+            snippet = vacancy_data.get('snippet', {}).get('requirement', '')
+
+            if contains_resume_keywords(description, snippet):
+                matched_vacancies += 1
+                # Сохраняем только те вакансии, которые соответствуют критериям
+                fileName = './vacancies_desc_sysanalyst/{}_{}.json'.format(v['id'], v['name'].replace('/', '_')[:50])
+                with open(fileName, 'w', encoding='utf-8') as f:
+                    f.write(data)
+                print(f'  ✓ Сохранена подходящая вакансия: {v["name"]}')
+                print(f'    Зарплата: {vacancy_data.get("salary", {})}')
+                print(f'    Опыт: {vacancy_data.get("experience", {}).get("name", "Не указан")}')
+                print(f'    Занятость: {vacancy_data.get("employment", {}).get("name", "Не указана")}')
+                print('---')
+
+            time.sleep(0.3)  # Увеличиваем задержку для уважения к API
+
+    except Exception as e:
+        print(f"Ошибка при обработке файла {fl}: {e}")
+        continue
+
+print('\n' + '=' * 80)
+print('Сбор вакансий завершен!')
+print('=' * 80)
+print(f'Всего обработано вакансий: {total_vacancies}')
+print(f'Сохранено подходящих вакансий: {matched_vacancies}')
+print(f'Процент соответствия: {(matched_vacancies / total_vacancies * 100):.1f}%' if total_vacancies > 0 else '0%')
+
+# Выводим статистику по компаниям
+if vacancies_by_company:
+    print('\nТоп компаний по количеству вакансий:')
+    sorted_companies = sorted(vacancies_by_company.items(), key=lambda x: x[1], reverse=True)[:10]
+    for company, count in sorted_companies:
+        print(f'  {company}: {count} вакансий')
+
+# Сохраняем сводную статистику
+summary_data = {
+    'total_vacancies': total_vacancies,
+    'matched_vacancies': matched_vacancies,
+    'match_percentage': (matched_vacancies / total_vacancies * 100) if total_vacancies > 0 else 0,
+    'companies': vacancies_by_company,
+    'keywords_used': RESUME_KEYWORDS,
+    'search_params': {
+        'text': 'Системный аналитик OR "System Analyst" OR "Business Analyst"',
+        'area': 'Москва',
+        'experience': '1-3 года',
+        'employment': 'полная занятость',
+        'schedule': 'удаленная работа'
+    }
+}
+
+with open('./vacancies_desc_sysanalyst/summary.json', 'w', encoding='utf-8') as f:
+    json.dump(summary_data, f, ensure_ascii=False, indent=2)
+
+print(f'\nСводная статистика сохранена в: ./vacancies_desc_sysanalyst/summary.json')
