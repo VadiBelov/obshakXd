@@ -1,0 +1,694 @@
+import sys
+import subprocess
+import os
+
+# Проверяем наличие файла с сайтом-визиткой
+print("Текущая директория:", os.getcwd())
+print("Проверка файлов сайта...")
+
+html_files = [f for f in os.listdir('.') if f.endswith('.html')]
+print(f"Найдены HTML файлы: {html_files}")
+
+if not html_files:
+    print("✗ HTML файлы не найдены")
+    print("Доступные файлы:", os.listdir('.'))
+else:
+    # Используем первый найденный HTML файл
+    target_file = html_files[0]
+    print(f"✓ Используем файл: {target_file}")
+
+
+# Функция для установки необходимых библиотек
+def install_packages():
+    required_packages = [
+        'beautifulsoup4',
+        'lxml',
+        'scikit-learn',
+        'pandas',
+        'numpy',
+        'matplotlib',
+        'seaborn'
+    ]
+
+    for package in required_packages:
+        try:
+            if '-' in package:
+                import_name = package.replace('-', '')
+            else:
+                import_name = package
+            __import__(import_name)
+            print(f"✓ {package} уже установлен")
+        except ImportError:
+            print(f"⏳ Устанавливаю {package}...")
+            try:
+                subprocess.check_call([sys.executable, "-m", "pip", "install", package])
+                print(f"✓ {package} установлен")
+            except Exception as e:
+                print(f"✗ Ошибка при установке {package}: {e}")
+
+
+# Устанавливаем необходимые библиотеки
+print("\nПроверка и установка необходимых библиотек...")
+install_packages()
+
+from sklearn.feature_extraction.text import TfidfVectorizer
+from sklearn.metrics.pairwise import cosine_similarity
+from bs4 import BeautifulSoup
+import pandas as pd
+import numpy as np
+import matplotlib.pyplot as plt
+import seaborn as sns
+import json
+import re
+
+
+# Функция для извлечения навыков из HTML-резюме системного аналитика
+def extract_skills_from_sysanalyst_resume(html_file=None):
+    """Извлекает навыки из HTML резюме системного аналитика"""
+
+    if html_file is None:
+        # Ищем HTML файл
+        html_files = [f for f in os.listdir('.') if f.endswith('.html')]
+        if not html_files:
+            print("Ошибка: HTML файл не найден!")
+            print(f"Текущая директория: {os.getcwd()}")
+            print(f"Файлы в директории: {os.listdir('.')}")
+            return {'soft_skills': [], 'hard_skills': []}
+        html_file = html_files[0]
+
+    if not os.path.exists(html_file):
+        print(f"Ошибка: Файл {html_file} не найден!")
+        return {'soft_skills': [], 'hard_skills': []}
+
+    try:
+        with open(html_file, 'r', encoding='utf-8') as f:
+            content = f.read()
+
+        print(f"Файл {html_file} успешно загружен ({len(content)} символов)")
+
+        skills = {'soft_skills': [], 'hard_skills': []}
+
+        # Парсим HTML с помощью BeautifulSoup
+        soup = BeautifulSoup(content, 'html.parser')
+
+        # 1. Извлекаем информацию из заголовка
+        header = soup.find('header')
+        if header:
+            # Извлекаем заголовок
+            h1 = header.find('h1')
+            if h1:
+                title_text = h1.get_text(strip=True)
+                if 'системный аналитик' in title_text.lower():
+                    skills['hard_skills'].append('Системный аналитик')
+
+            # Извлекаем подзаголовок
+            subtitle = header.find('p', {'class': 'subtitle'})
+            if subtitle:
+                subtitle_text = subtitle.get_text(strip=True)
+                skills['hard_skills'].append(subtitle_text)
+
+            # Извлекаем слоган
+            tagline = header.find('p', {'class': 'tagline'})
+            if tagline:
+                tagline_text = tagline.get_text(strip=True)
+                skills['soft_skills'].append(tagline_text)
+
+        # 2. Ищем все секции с навыками
+        all_sections = soup.find_all('section')
+        if not all_sections:
+            # Пробуем другие классы
+            all_sections = soup.find_all('div', class_=lambda x: x and 'section' in str(x).lower())
+
+        print(f"Найдено секций: {len(all_sections)}")
+
+        for i, section in enumerate(all_sections):
+            section_text = section.get_text(strip=True)[:100] if section.get_text(strip=True) else ''
+            section_lower = section_text.lower()
+
+            # Проверяем содержание секции по тексту
+            section_content = section.get_text()
+            section_content_lower = section_content.lower()
+
+            # Личные качества
+            if any(keyword in section_content_lower for keyword in
+                   ['личные качества', 'personal qualities', 'качества']):
+                print(f"Найдена секция 'Личные качества'")
+                # Ищем элементы с качествами
+                quality_items = section.find_all(['div', 'li', 'p'])
+                for item in quality_items:
+                    text = item.get_text(strip=True)
+                    if len(text) > 10 and len(text) < 200:
+                        skills['soft_skills'].append(text)
+
+            # Профессиональные навыки
+            elif any(keyword in section_content_lower for keyword in
+                     ['профессиональные', 'навыки', 'skills', 'компетенции']):
+                print(f"Найдена секция 'Профессиональные навыки'")
+                # Ищем элементы с навыками
+                skill_items = section.find_all(['div', 'li', 'span'])
+                for item in skill_items:
+                    text = item.get_text(strip=True)
+                    if len(text) > 5 and len(text) < 150:
+                        skills['hard_skills'].append(text)
+
+            # Увлечения
+            elif any(keyword in section_content_lower for keyword in ['увлечения', 'хобби', 'hobbies', 'интересы']):
+                print(f"Найдена секция 'Увлечения'")
+                hobby_items = section.find_all(['div', 'li', 'p'])
+                for item in hobby_items:
+                    text = item.get_text(strip=True)
+                    if len(text) > 10 and len(text) < 200:
+                        skills['soft_skills'].append(text)
+
+            # Языки
+            elif any(keyword in section_content_lower for keyword in ['языки', 'владение языками', 'languages']):
+                print(f"Найдена секция 'Языки'")
+                language_items = section.find_all(['div', 'li', 'p'])
+                for item in language_items:
+                    text = item.get_text(strip=True)
+                    if len(text) > 5 and len(text) < 100:
+                        skills['hard_skills'].append(text)
+
+            # Образование и курсы
+            elif any(keyword in section_content_lower for keyword in
+                     ['образование', 'курсы', 'сертифика', 'education', 'courses']):
+                print(f"Найдена секция 'Образование'")
+                course_items = section.find_all(['div', 'li', 'p'])
+                for item in course_items:
+                    text = item.get_text(strip=True)
+                    if len(text) > 15 and len(text) < 200:
+                        skills['hard_skills'].append(text)
+
+        # 3. Ищем выделенные блоки (например, с ключевыми компетенциями)
+        highlights = soup.find_all(['div', 'section'], class_=lambda x: x and any(
+            word in str(x).lower() for word in ['highlight', 'key', 'competence', 'компетенц']))
+        for highlight in highlights:
+            text = highlight.get_text(strip=True)
+            if len(text) > 20 and len(text) < 500:
+                skills['hard_skills'].extend([s.strip() for s in text.split('.') if len(s.strip()) > 10])
+
+        # 4. Извлекаем все тексты со страницы и находим ключевые слова системного аналитика
+        all_text = soup.get_text()
+
+        # Ключевые слова для системного аналитика
+        sys_analyst_keywords = [
+            'системный аналитик', 'системный анализ', 'бизнес-аналитик', 'business analyst',
+            'анализ требований', 'сбор требований', 'управление требованиями',
+            'agile', 'scrum', 'kanban', 'waterfall',
+            'uml', 'bpmn', 'erd', 'babok',
+            'jira', 'confluence', 'figma',
+            'sql', 'базы данных', 'postgresql',
+            'проектирование', 'архитектура', 'моделирование',
+            'документация', 'тз', 'техническое задание',
+            'тест-кейсы', 'тестирование', 'приемочное тестирование'
+        ]
+
+        found_keywords = []
+        for keyword in sys_analyst_keywords:
+            if keyword.lower() in all_text.lower():
+                found_keywords.append(keyword)
+                if keyword not in skills['hard_skills']:
+                    skills['hard_skills'].append(keyword)
+
+        print(f"Найдено ключевых слов системного аналитика: {len(found_keywords)}")
+
+        # 5. Очистка и фильтрация навыков
+        def clean_skill(skill):
+            # Удаляем лишние пробелы и символы
+            skill = skill.strip()
+            # Удаляем смайлики и специальные символы
+            skill = re.sub(r'[^\w\s\-.,()/:]', ' ', skill, flags=re.UNICODE)
+            # Убираем лишние пробелы
+            skill = re.sub(r'\s+', ' ', skill)
+            # Убираем номера списков (1., 2., и т.д.)
+            skill = re.sub(r'^\d+\.\s*', '', skill)
+            # Убираем маркеры списков
+            skill = re.sub(r'^[•\-*]\s*', '', skill)
+            return skill
+
+        skills['soft_skills'] = [clean_skill(skill) for skill in skills['soft_skills']
+                                 if skill and len(clean_skill(skill)) > 5]
+        skills['hard_skills'] = [clean_skill(skill) for skill in skills['hard_skills']
+                                 if skill and len(clean_skill(skill)) > 5]
+
+        # Убираем дубликаты
+        skills['soft_skills'] = list(set(skills['soft_skills']))
+        skills['hard_skills'] = list(set(skills['hard_skills']))
+
+        # Фильтруем слишком длинные или короткие навыки
+        skills['soft_skills'] = [skill for skill in skills['soft_skills']
+                                 if 5 < len(skill) < 150]
+        skills['hard_skills'] = [skill for skill in skills['hard_skills']
+                                 if 3 < len(skill) < 100]
+
+        # Сортируем для удобства
+        skills['soft_skills'].sort()
+        skills['hard_skills'].sort()
+
+        print(f"\nИзвлечение завершено:")
+        print(f"  Soft Skills: {len(skills['soft_skills'])} навыков")
+        print(f"  Hard Skills: {len(skills['hard_skills'])} навыков")
+
+        if skills['soft_skills']:
+            print("\nПримеры Soft Skills:")
+            for skill in skills['soft_skills'][:5]:
+                print(f"  • {skill}")
+
+        if skills['hard_skills']:
+            print("\nПримеры Hard Skills:")
+            for skill in skills['hard_skills'][:5]:
+                print(f"  • {skill}")
+
+        return skills
+
+    except Exception as e:
+        print(f"Ошибка при обработке файла {html_file}: {e}")
+        import traceback
+        traceback.print_exc()
+        return {'soft_skills': [], 'hard_skills': []}
+
+
+# Функция для расчета семантического сходства
+def calculate_semantic_similarity(text1, text2):
+    """Вычисляет семантическое сходство между двумя текстами"""
+    if not text1 or not text2:
+        return 0.0
+
+    # Расширенный список русских стоп-слов
+    russian_stop_words = [
+        'и', 'в', 'во', 'не', 'что', 'он', 'на', 'я', 'с', 'со',
+        'как', 'а', 'то', 'все', 'она', 'так', 'его', 'но', 'да',
+        'ты', 'к', 'у', 'же', 'вы', 'за', 'бы', 'по', 'только',
+        'ее', 'мне', 'было', 'вот', 'от', 'меня', 'еще', 'нет',
+        'о', 'из', 'ему', 'теперь', 'когда', 'даже', 'ну', 'ли',
+        'или', 'быть', 'был', 'него', 'до', 'вас', 'нибудь', 'опять',
+        'уж', 'вам', 'ведь', 'там', 'потом', 'себя', 'ничего', 'ей',
+        'может', 'они', 'тут', 'где', 'есть', 'надо', 'ней', 'для',
+        'мы', 'тебя', 'их', 'чем', 'была', 'сам', 'чтоб', 'без',
+        'будто', 'чего', 'раз', 'тоже', 'себе', 'под', 'будет',
+        'ж', 'тогда', 'кто', 'этот', 'того', 'потому', 'этого',
+        'какой', 'совсем', 'ним', 'здесь', 'этом', 'один', 'почти',
+        'мой', 'тем', 'чтобы', 'нее', 'сейчас', 'были', 'куда',
+        'зачем', 'всех', 'никогда', 'можно', 'при', 'наконец',
+        'два', 'об', 'другой', 'хоть', 'после', 'над', 'больше',
+        'тот', 'через', 'эти', 'нас', 'про', 'всего', 'них', 'какая',
+        'много', 'разве', 'три', 'эту', 'моя', 'впрочем', 'хорошо',
+        'свою', 'этой', 'перед', 'иногда', 'лучше', 'чуть', 'том',
+        'нельзя', 'такой', 'им', 'более', 'всегда', 'конечно',
+        'всю', 'между', 'это', 'также', 'самом', 'чтобы', 'каждый'
+    ]
+
+    # Добавляем стоп-слова для вакансий
+    vacancy_stop_words = [
+        'компания', 'работодатель', 'требования', 'обязанности',
+        'условия', 'заработная', 'плата', 'зарплата', 'от', 'до',
+        'рублей', 'требуется', 'необходимо', 'обязательно', 'желательно',
+        'опыт', 'работы', 'лет', 'год', 'года', 'лет'
+    ]
+
+    all_stop_words = russian_stop_words + vacancy_stop_words
+
+    vectorizer = TfidfVectorizer(
+        stop_words=all_stop_words,
+        min_df=1,
+        ngram_range=(1, 2),  # Учитываем словосочетания
+        max_features=10000
+    )
+
+    try:
+        # Преобразуем тексты в TF-IDF векторы
+        tfidf_matrix = vectorizer.fit_transform([text1, text2])
+
+        # Вычисляем косинусное сходство
+        similarity = cosine_similarity(tfidf_matrix[0:1], tfidf_matrix[1:2])[0][0]
+
+        # Масштабируем до процентов и немного усиливаем для лучшей дифференциации
+        similarity_percent = similarity * 100
+        if similarity_percent > 0:
+            similarity_percent = min(100, similarity_percent * 1.2)  # Небольшое усиление
+
+        return similarity_percent
+    except Exception as e:
+        print(f"Ошибка при вычислении сходства: {e}")
+        return 0.0
+
+
+# Основная функция для анализа сходства
+def analyze_vacancies_similarity_sysanalyst(vacancies_folder='vacancies_desc_sysanalyst', resume_skills=None):
+    """Анализирует сходство резюме системного аналитика с вакансиями"""
+
+    if resume_skills is None:
+        resume_skills = {'soft_skills': [], 'hard_skills': []}
+
+    results = []
+
+    # Создаем текстовые представления навыков
+    soft_skills_text = ' '.join(resume_skills['soft_skills'])
+    hard_skills_text = ' '.join(resume_skills['hard_skills'])
+    all_skills_text = soft_skills_text + ' ' + hard_skills_text
+
+    print(f"\nТекст для анализа:")
+    print(f"Soft skills (первые 200 символов): {soft_skills_text[:200]}..." if len(
+        soft_skills_text) > 200 else f"Soft skills: {soft_skills_text}")
+    print(f"Hard skills (первые 200 символов): {hard_skills_text[:200]}..." if len(
+        hard_skills_text) > 200 else f"Hard skills: {hard_skills_text}")
+
+    # Проверяем существование папки с вакансиями
+    if not os.path.isdir(vacancies_folder):
+        print(f"\nОшибка: Папка '{vacancies_folder}' не найдена!")
+        print(f"Текущая директория: {os.getcwd()}")
+        print(f"Доступные папки: {[d for d in os.listdir('.') if os.path.isdir(d)]}")
+        return pd.DataFrame(results)
+
+    # Получаем список файлов вакансий
+    vacancy_files = [f for f in os.listdir(vacancies_folder) if f.endswith('.json')]
+    print(f"\nНайдено файлов вакансий: {len(vacancy_files)}")
+
+    if not vacancy_files:
+        print("Файлы вакансий не найдены. Попробуем другие варианты...")
+        # Ищем в других возможных папках
+        possible_folders = ['vacancies_desc', 'vacancies', 'data']
+        for folder in possible_folders:
+            if os.path.isdir(folder):
+                vacancy_files = [f for f in os.listdir(folder) if f.endswith('.json')]
+                if vacancy_files:
+                    vacancies_folder = folder
+                    print(f"Найдены вакансии в папке: {folder}")
+                    break
+
+    if not vacancy_files:
+        print("Нет файлов вакансий для анализа")
+        return pd.DataFrame(results)
+
+    # Обрабатываем каждую вакансию
+    for i, vacancy_file in enumerate(vacancy_files):
+        try:
+            with open(os.path.join(vacancies_folder, vacancy_file), 'r', encoding='utf-8') as f:
+                vacancy_data = json.load(f)
+
+            vacancy_description = vacancy_data.get('description', '')
+            vacancy_name = vacancy_data.get('name', '')
+            vacancy_id = vacancy_data.get('id', '')
+
+            # Извлекаем дополнительные данные
+            salary_info = vacancy_data.get('salary', {})
+            salary_from = salary_info.get('from')
+            salary_to = salary_info.get('to')
+            salary_currency = salary_info.get('currency', 'RUR')
+
+            # Форматируем зарплату
+            if salary_from or salary_to:
+                if salary_from and salary_to:
+                    salary_str = f"{salary_from:,} - {salary_to:,} {salary_currency}".replace(',', ' ')
+                elif salary_from:
+                    salary_str = f"от {salary_from:,} {salary_currency}".replace(',', ' ')
+                elif salary_to:
+                    salary_str = f"до {salary_to:,} {salary_currency}".replace(',', ' ')
+                else:
+                    salary_str = "Не указана"
+            else:
+                salary_str = "Не указана"
+
+            if vacancy_description:
+                # Очищаем описание от HTML тегов
+                soup = BeautifulSoup(vacancy_description, 'html.parser')
+                clean_description = soup.get_text()
+
+                # Добавляем название вакансии к описанию для лучшего анализа
+                full_text = f"{vacancy_name} {clean_description}"
+
+                # Вычисляем сходство
+                soft_similarity = calculate_semantic_similarity(full_text, soft_skills_text)
+                hard_similarity = calculate_semantic_similarity(full_text, hard_skills_text)
+                all_similarity = calculate_semantic_similarity(full_text, all_skills_text)
+
+                # Рассчитываем общее сходство (взвешенное)
+                overall_similarity = (soft_similarity * 0.3 + hard_similarity * 0.7)
+
+                # Проверяем, содержит ли вакансия ключевые слова системного аналитика
+                sys_analyst_keywords = ['системный аналитик', 'бизнес-аналитик', 'system analyst', 'business analyst']
+                keyword_bonus = 0
+                for keyword in sys_analyst_keywords:
+                    if keyword.lower() in full_text.lower():
+                        keyword_bonus += 5
+
+                overall_similarity = min(100, overall_similarity + keyword_bonus)
+
+                results.append({
+                    'vacancy_id': vacancy_id,
+                    'vacancy_name': vacancy_name,
+                    'soft_similarity': soft_similarity,
+                    'hard_similarity': hard_similarity,
+                    'all_similarity': all_similarity,
+                    'overall_similarity': overall_similarity,
+                    'description_length': len(clean_description),
+                    'salary': salary_str,
+                    'experience': vacancy_data.get('experience', {}).get('name', 'Не указан'),
+                    'employment': vacancy_data.get('employment', {}).get('name', 'Не указана'),
+                    'file_name': vacancy_file
+                })
+
+                if (i + 1) % 10 == 0:
+                    print(f"Обработано {i + 1} вакансий...")
+
+        except Exception as e:
+            print(f"Ошибка при обработке вакансии {vacancy_file}: {e}")
+            continue
+
+    print(f"\nОбработка завершена. Всего обработано: {len(results)} вакансий")
+    return pd.DataFrame(results)
+
+
+# Функция для визуализации результатов
+def visualize_results_sysanalyst(df, resume_skills):
+    """Визуализирует результаты анализа для системного аналитика"""
+
+    if df.empty:
+        print("Нет данных для визуализации")
+        return
+
+    # Создаем графики
+    fig, axes = plt.subplots(3, 2, figsize=(16, 18))
+    plt.style.use('seaborn-v0_8-darkgrid')
+
+    # 1. Распределение сходства
+    axes[0, 0].hist(df['overall_similarity'], bins=30, alpha=0.8,
+                    color='#2E86AB', edgecolor='black', linewidth=0.5)
+    axes[0, 0].axvline(df['overall_similarity'].mean(), color='#E63946',
+                       linestyle='--', linewidth=2, label=f'Среднее: {df["overall_similarity"].mean():.1f}%')
+    axes[0, 0].set_title('Распределение общего сходства', fontsize=14, fontweight='bold', pad=20)
+    axes[0, 0].set_xlabel('Сходство (%)', fontsize=12)
+    axes[0, 0].set_ylabel('Количество вакансий', fontsize=12)
+    axes[0, 0].legend()
+    axes[0, 0].grid(True, alpha=0.3)
+
+    # 2. Сравнение soft vs hard skills
+    scatter = axes[0, 1].scatter(df['soft_similarity'], df['hard_similarity'],
+                                 c=df['overall_similarity'], cmap='viridis',
+                                 alpha=0.7, s=60, edgecolors='white', linewidth=0.5)
+    axes[0, 1].set_title('Soft Skills vs Hard Skills', fontsize=14, fontweight='bold', pad=20)
+    axes[0, 1].set_xlabel('Soft Skills сходство (%)', fontsize=12)
+    axes[0, 1].set_ylabel('Hard Skills сходство (%)', fontsize=12)
+    axes[0, 1].grid(True, alpha=0.3)
+    plt.colorbar(scatter, ax=axes[0, 1], label='Общее сходство (%)')
+
+    # 3. Топ вакансий по общему сходству
+    top_vacancies = df.nlargest(15, 'overall_similarity')
+    y_pos = np.arange(len(top_vacancies))
+    colors = plt.cm.PuBu(np.linspace(0.4, 0.8, len(top_vacancies)))
+
+    bars = axes[1, 0].barh(y_pos, top_vacancies['overall_similarity'],
+                           color=colors, edgecolor='black', linewidth=0.5)
+    axes[1, 0].set_yticks(y_pos)
+
+    # Сокращаем названия вакансий для отображения
+    vacancy_names = []
+    for name in top_vacancies['vacancy_name']:
+        if len(name) > 40:
+            vacancy_names.append(name[:37] + '...')
+        else:
+            vacancy_names.append(name)
+
+    axes[1, 0].set_yticklabels(vacancy_names, fontsize=9)
+    axes[1, 0].set_title('Топ-15 вакансий по сходству', fontsize=14, fontweight='bold', pad=20)
+    axes[1, 0].set_xlabel('Сходство (%)', fontsize=12)
+    axes[1, 0].invert_yaxis()
+    axes[1, 0].grid(True, alpha=0.3, axis='x')
+
+    # Добавляем значения на барчарт
+    for i, (bar, value) in enumerate(zip(bars, top_vacancies['overall_similarity'])):
+        axes[1, 0].text(value + 0.5, bar.get_y() + bar.get_height() / 2,
+                        f'{value:.1f}%', ha='left', va='center', fontsize=8)
+
+    # 4. Boxplot сходства по типам навыков
+    similarity_data = [df['soft_similarity'], df['hard_similarity'], df['overall_similarity']]
+    bp = axes[1, 1].boxplot(similarity_data,
+                            labels=['Soft\nSkills', 'Hard\nSkills', 'Общее\nсходство'],
+                            patch_artist=True,
+                            medianprops=dict(color='black', linewidth=2))
+
+    colors_box = ['#F4A261', '#2A9D8F', '#E76F51']
+    for patch, color in zip(bp['boxes'], colors_box):
+        patch.set_facecolor(color)
+        patch.set_alpha(0.8)
+
+    axes[1, 1].set_title('Распределение сходства по типам навыков', fontsize=14, fontweight='bold', pad=20)
+    axes[1, 1].set_ylabel('Сходство (%)', fontsize=12)
+    axes[1, 1].grid(True, alpha=0.3, axis='y')
+
+    # 5. Зависимость сходства от длины описания
+    scatter2 = axes[2, 0].scatter(df['description_length'], df['overall_similarity'],
+                                  c=df['hard_similarity'], cmap='plasma',
+                                  alpha=0.6, s=50, edgecolors='white', linewidth=0.5)
+    axes[2, 0].set_title('Сходство vs Длина описания', fontsize=14, fontweight='bold', pad=20)
+    axes[2, 0].set_xlabel('Длина описания (символы)', fontsize=12)
+    axes[2, 0].set_ylabel('Общее сходство (%)', fontsize=12)
+    axes[2, 0].grid(True, alpha=0.3)
+    plt.colorbar(scatter2, ax=axes[2, 0], label='Hard Skills сходство (%)')
+
+    # 6. Heatmap корреляции
+    corr_matrix = df[['soft_similarity', 'hard_similarity', 'overall_similarity', 'description_length']].corr()
+    sns.heatmap(corr_matrix, annot=True, ax=axes[2, 1], cmap='coolwarm',
+                center=0, fmt='.2f', square=True, cbar_kws={'shrink': 0.8},
+                annot_kws={'size': 10}, linewidths=1)
+    axes[2, 1].set_title('Матрица корреляции', fontsize=14, fontweight='bold', pad=20)
+
+    plt.suptitle('Анализ семантического сходства: Системный аналитик',
+                 fontsize=18, fontweight='bold', y=1.02)
+    plt.tight_layout()
+
+    # Сохраняем график
+    output_file = 'sysanalyst_semantic_similarity_analysis.png'
+    plt.savefig(output_file, dpi=300, bbox_inches='tight', facecolor='white')
+    print(f"График сохранен как: {output_file}")
+    plt.show()
+
+    # Вывод статистики
+    print("\n" + "=" * 70)
+    print("СТАТИСТИКА АНАЛИЗА СЕМАНТИЧЕСКОГО СХОДСТВА - СИСТЕМНЫЙ АНАЛИТИК")
+    print("=" * 70)
+    print(f"Всего проанализировано вакансий: {len(df)}")
+
+    print(f"\nSoft Skills из резюме ({len(resume_skills['soft_skills'])}):")
+    for i, skill in enumerate(resume_skills['soft_skills'][:8], 1):
+        print(f"  {i}. {skill}")
+    if len(resume_skills['soft_skills']) > 8:
+        print(f"  ... и еще {len(resume_skills['soft_skills']) - 8} навыков")
+
+    print(f"\nHard Skills из резюме ({len(resume_skills['hard_skills'])}):")
+    for i, skill in enumerate(resume_skills['hard_skills'][:8], 1):
+        print(f"  {i}. {skill}")
+    if len(resume_skills['hard_skills']) > 8:
+        print(f"  ... и еще {len(resume_skills['hard_skills']) - 8} навыков")
+
+    print("\n" + "-" * 70)
+    print("СТАТИСТИКА СХОДСТВА (%)")
+    print("-" * 70)
+    print(f"{'Метрика':<20} {'Среднее':<12} {'Максимум':<12} {'Минимум':<12} {'Станд. отклонение':<18}")
+    print(f"{'-' * 20:<20} {'-' * 12:<12} {'-' * 12:<12} {'-' * 12:<12} {'-' * 18:<18}")
+
+    metrics = ['soft_similarity', 'hard_similarity', 'overall_similarity']
+    metric_names = ['Soft Skills', 'Hard Skills', 'Общее сходство']
+
+    for metric, name in zip(metrics, metric_names):
+        mean_val = df[metric].mean()
+        max_val = df[metric].max()
+        min_val = df[metric].min()
+        std_val = df[metric].std()
+        print(f"{name:<20} {mean_val:<12.2f} {max_val:<12.2f} {min_val:<12.2f} {std_val:<18.2f}")
+
+    # Процент вакансий с высоким сходством
+    high_similarity = len(df[df['overall_similarity'] > 50])
+    medium_similarity = len(df[(df['overall_similarity'] > 30) & (df['overall_similarity'] <= 50)])
+    low_similarity = len(df[df['overall_similarity'] <= 30])
+
+    print(f"\nКлассификация вакансий по сходству:")
+    print(f"  Высокое сходство (>50%): {high_similarity} вакансий ({high_similarity / len(df) * 100:.1f}%)")
+    print(f"  Среднее сходство (30-50%): {medium_similarity} вакансий ({medium_similarity / len(df) * 100:.1f}%)")
+    print(f"  Низкое сходство (≤30%): {low_similarity} вакансий ({low_similarity / len(df) * 100:.1f}%)")
+
+    # Топ-5 наиболее подходящих вакансий
+    print("\n" + "=" * 70)
+    print("ТОП-5 НАИБОЛЕЕ ПОДХОДЯЩИХ ВАКАНСИЙ")
+    print("=" * 70)
+    top_5 = df.nlargest(5, 'overall_similarity')
+    for idx, (_, row) in enumerate(top_5.iterrows(), 1):
+        print(f"\n{'=' * 40}")
+        print(f"#{idx}: {row['vacancy_name']}")
+        print(f"{'=' * 40}")
+        print(f"ID вакансии: {row['vacancy_id']}")
+        print(f"Общее сходство: {row['overall_similarity']:.2f}%")
+        print(f"  • Soft Skills: {row['soft_similarity']:.2f}%")
+        print(f"  • Hard Skills: {row['hard_similarity']:.2f}%")
+        print(f"Зарплата: {row['salary']}")
+        print(f"Опыт работы: {row['experience']}")
+        print(f"Тип занятости: {row['employment']}")
+        print(f"Длина описания: {row['description_length']:,} символов".replace(',', ' '))
+        print(f"Файл: {row['file_name']}")
+
+
+if __name__ == "__main__":
+    print("=" * 70)
+    print("АНАЛИЗ СЕМАНТИЧЕСКОГО СХОДСТВА ДЛЯ СИСТЕМНОГО АНАЛИТИКА")
+    print("=" * 70)
+
+    # Извлекаем навыки из резюме системного аналитика
+    print("\n1. Извлечение навыков из резюме системного аналитика...")
+    resume_skills = extract_skills_from_sysanalyst_resume()
+
+    if not resume_skills['soft_skills'] and not resume_skills['hard_skills']:
+        print("Не удалось извлечь навыки. Завершаем работу.")
+    else:
+        print(
+            f"\nИзвлечено {len(resume_skills['soft_skills'])} soft skills и {len(resume_skills['hard_skills'])} hard skills")
+
+        # Анализируем сходство вакансий
+        print("\n2. Анализ семантического сходства с вакансиями...")
+        results_df = analyze_vacancies_similarity_sysanalyst('vacancies_desc_sysanalyst', resume_skills)
+
+        if not results_df.empty:
+            # Сохраняем результаты
+            output_excel = 'sysanalyst_semantic_similarity_results.xlsx'
+            results_df.to_excel(output_excel, index=False)
+            print(f"\nРезультаты сохранены в файл: {output_excel}")
+
+            # Сортируем по сходству
+            results_df = results_df.sort_values('overall_similarity', ascending=False)
+
+            # Сохраняем топ вакансий
+            top_output_excel = 'sysanalyst_top_similar_vacancies.xlsx'
+            top_results = results_df.head(20)
+            top_results.to_excel(top_output_excel, index=False)
+            print(f"Топ-20 вакансий сохранены в файл: {top_output_excel}")
+
+            # Сохраняем полные данные в JSON
+            output_json = 'sysanalyst_full_analysis_results.json'
+            full_results = {
+                'resume_skills': resume_skills,
+                'analysis_summary': {
+                    'total_vacancies': len(results_df),
+                    'mean_similarity': results_df['overall_similarity'].mean(),
+                    'max_similarity': results_df['overall_similarity'].max(),
+                    'min_similarity': results_df['overall_similarity'].min()
+                },
+                'top_vacancies': top_results.to_dict('records')
+            }
+            with open(output_json, 'w', encoding='utf-8') as f:
+                json.dump(full_results, f, ensure_ascii=False, indent=2)
+            print(f"Полные результаты сохранены в файл: {output_json}")
+
+            # Визуализация
+            print("\n3. Создание визуализации...")
+            visualize_results_sysanalyst(results_df, resume_skills)
+
+            print("\n" + "=" * 70)
+            print("АНАЛИЗ ЗАВЕРШЕН УСПЕШНО")
+            print("=" * 70)
+            print(f"\nСозданные файлы:")
+            print(f"1. {output_excel} - полные результаты анализа")
+            print(f"2. {top_output_excel} - топ-20 наиболее подходящих вакансий")
+            print(f"3. {output_json} - JSON с полными результатами")
+            print(f"4. sysanalyst_semantic_similarity_analysis.png - графики анализа")
+        else:
+            print("\nНе удалось проанализировать вакансии.")
+            print("Проверьте наличие папки 'vacancies_desc_sysanalyst' с JSON файлами вакансий.")
